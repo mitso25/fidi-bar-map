@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FiDi Bar Crawl – Navigation Map</title>
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <!-- Leaflet Routing Machine CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css" />
+  <style>
+    html, body { height: 100%; margin: 0; }
+    #app { display: grid; grid-template-columns: 320px 1fr; height: 100%; }
+    #sidebar {
+      background: #0f172a; /* slate-900 */
+      color: #e2e8f0;      /* slate-200 */
+      padding: 16px;
+      overflow-y: auto;
+    }
+    #sidebar h1 {
+      font-size: 1.1rem;
+      margin: 0 0 8px;
+      letter-spacing: .3px;
+    }
+    #sidebar .small {
+      font-size: .85rem; color: #94a3b8; margin-bottom: 12px;
+    }
+    .btn {
+      display: inline-block;
+      background: #2563eb;
+      color: white;
+      border: 0;
+      padding: 8px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: .92rem;
+      margin: 4px 4px 8px 0;
+    }
+    .btn.secondary { background: #334155; }
+    .btn:disabled { opacity: .6; cursor: not-allowed; }
+    #map { height: 100%; width: 100%; }
+    .bar-item {
+      padding: 8px 10px;
+      border-radius: 10px;
+      margin-bottom: 6px;
+      background: #111827;
+      border: 1px solid #1f2937;
+      cursor: pointer;
+    }
+    .bar-item:hover { background: #0b1220; }
+    .bar-title { font-weight: 600; }
+    .bar-address { font-size: .85rem; color: #9ca3af; }
+    .hr { height:1px; background: #1f2937; margin: 10px 0; }
+    .footnote { font-size: .75rem; color: #64748b; margin-top: 8px; }
+    .legend {
+      position: absolute; z-index: 999; right: 12px; top: 12px;
+      background: rgba(17,24,39,.9); color: #e5e7eb; padding: 8px 10px; border-radius: 10px;
+      font-size: .85rem; box-shadow: 0 4px 16px rgba(0,0,0,.25);
+    }
+    @media (max-width: 900px) {
+      #app { grid-template-columns: 1fr; }
+      #sidebar { height: 40vh; }
+      #map { height: 60vh; }
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="sidebar">
+    <h1>FiDi Bar Crawl</h1>
+    <div class="small">Click a bar to center the map and route from your location. Use the buttons to set a start point and to find the closest bar by walking distance.</div>
+    <div id="controls">
+      <button id="locateBtn" class="btn">Use My Location</button>
+      <button id="clickStartBtn" class="btn secondary">Pick Start on Map</button>
+      <button id="clearRouteBtn" class="btn secondary" disabled>Clear Route</button>
+      <button id="closestBtn" class="btn" disabled>Find Closest Bar</button>
+    </div>
+    <div class="hr"></div>
+    <div id="barList"></div>
+    <div class="footnote">Routing uses the public OSRM service (<code>foot</code> profile). If geolocation is blocked, pick a start point on the map.</div>
+  </div>
+  <div id="map"></div>
+</div>
+
+<div class="legend">Tip: tap a marker for quick route</div>
+
+<!-- Leaflet + Routing Machine -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js"></script>
+
+<script>
+  const bars = [
+    {name: "Daisy Dukes Honky Tonk", address: "47 Stone St (you wrote 19 S. William St)", lat: 40.7044364, lon: -74.0105528},
+    {name: "Beckett’s Sports Bar", address: "81 Pearl St", lat: 40.70406, lon: -74.01027},
+    {name: "Stone Street Tavern", address: "52 Stone St", lat: 40.70429, lon: -74.01028},
+    {name: "Havana Social", address: "15 S. William St", lat: 40.70457, lon: -74.01048},
+    {name: "Route 66 Smokehouse", address: "79 Pearl St", lat: 40.70401, lon: -74.01035},
+    {name: "The Malt House (FiDi)", address: "9 Maiden Ln", lat: 40.70961, lon: -74.00938},
+    {name: "Mezcali", address: "83 Maiden Ln", lat: 40.70745, lon: -74.00748},
+    {name: "Irish American Pub", address: "17 John St", lat: 40.70990, lon: -74.00878},
+    {name: "Trinity Place", address: "115 Broadway", lat: 40.70892, lon: -74.01146},
+    {name: "Mad Dog and Beans", address: "83 Pearl St", lat: 40.70411, lon: -74.01020},
+    {name: "Lucky Tiger", address: "66 Pearl St", lat: 40.70355, lon: -74.01091},
+  ];
+
+  // Map init centered near Stone Street
+  const map = L.map('map', {zoomControl: true}).setView([40.7054, -74.0100], 16);
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap'
+  }).addTo(map);
+
+  // Marker layer
+  const markers = [];
+  bars.forEach((b, i) => {
+    const m = L.marker([b.lat, b.lon]).addTo(map).bindPopup(`<b>${i+1}. ${b.name}</b><br>${b.address}`);
+    m.barIndex = i;
+    m.on('click', () => routeToBar(i));
+    markers.push(m);
+  });
+
+  // Sidebar list
+  const listEl = document.getElementById('barList');
+  bars.forEach((b, i) => {
+    const el = document.createElement('div');
+    el.className = 'bar-item';
+    el.innerHTML = `<div class="bar-title">${i+1}. ${b.name}</div><div class="bar-address">${b.address}</div>`;
+    el.addEventListener('click', () => {
+      map.setView([b.lat, b.lon], 18);
+      routeToBar(i);
+    });
+    listEl.appendChild(el);
+  });
+
+  // Routing control (OSRM foot)
+  let startLatLng = null;
+  let routingControl = null;
+  function ensureRouting(start, end) {
+    if (routingControl) {
+      map.removeControl(routingControl);
+      routingControl = null;
+    }
+    routingControl = L.Routing.control({
+      waypoints: [L.latLng(start.lat, start.lng), L.latLng(end.lat, end.lng)],
+      router: L.Routing.osrmv1({ serviceUrl: 'https://router.project-osrm.org/route/v1' , profile: 'foot' }),
+      lineOptions: { addWaypoints: false },
+      createMarker: function() { return null; },
+      showAlternatives: false,
+      fitSelectedRoutes: true
+    }).addTo(map);
+
+    routingControl.on('routesfound', (e) => {
+      const route = e.routes[0];
+      const meters = route.summary.totalDistance;
+      const mins = route.summary.totalTime / 60;
+      markers.forEach(m => m.closePopup());
+    });
+  }
+
+  function routeToBar(index) {
+    if (!startLatLng) {
+      alert('Set a start point first: click “Use My Location” or “Pick Start on Map”.');
+      return;
+    }
+    const dest = bars[index];
+    ensureRouting(startLatLng, {lat: dest.lat, lng: dest.lon});
+    document.getElementById('clearRouteBtn').disabled = false;
+  }
+
+  // Geolocation
+  const locateBtn = document.getElementById('locateBtn');
+  const clickStartBtn = document.getElementById('clickStartBtn');
+  const clearRouteBtn = document.getElementById('clearRouteBtn');
+  const closestBtn = document.getElementById('closestBtn');
+
+  function setStart(lat, lng, label='Your Start') {
+    startLatLng = {lat, lng};
+    if (startMarker) { map.removeLayer(startMarker); }
+    startMarker = L.circleMarker([lat, lng], {radius: 8}).addTo(map).bindPopup(label).openPopup();
+    closestBtn.disabled = false;
+  }
+
+  let startMarker = null;
+  locateBtn.addEventListener('click', () => {
+    if (!navigator.geolocation) {
+      alert('Geolocation not supported by your browser.');
+      return;
+    }
+    locateBtn.disabled = true;
+    navigator.geolocation.getCurrentPosition((pos) => {
+      const {latitude, longitude} = pos.coords;
+      setStart(latitude, longitude, 'Your Location');
+      map.setView([latitude, longitude], 17);
+      locateBtn.disabled = false;
+    }, (err) => {
+      alert('Could not get your location. You can pick a start point on the map.');
+      locateBtn.disabled = false;
+    }, {enableHighAccuracy: true, timeout: 10000});
+  });
+
+  let clickMode = false;
+  clickStartBtn.addEventListener('click', () => {
+    clickMode = true;
+    clickStartBtn.disabled = true;
+    map.getContainer().style.cursor = 'crosshair';
+    const once = (e) => {
+      if (!clickMode) return;
+      clickMode = false;
+      clickStartBtn.disabled = false;
+      map.getContainer().style.cursor = '';
+      setStart(e.latlng.lat, e.latlng.lng, 'Chosen Start');
+      map.off('click', once);
+    };
+    map.on('click', once);
+  });
+
+  clearRouteBtn.addEventListener('click', () => {
+    if (routingControl) {
+      map.removeControl(routingControl);
+      routingControl = null;
+    }
+    clearRouteBtn.disabled = true;
+  });
+
+  // Closest bar by walking distance via OSRM
+  async function osrmFootDistance(start, dest) {
+    const url = `https://router.project-osrm.org/route/v1/foot/${start.lng},${start.lat};${dest.lon},${dest.lat}?overview=false`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Routing API error');
+    const data = await res.json();
+    const route = data.routes && data.routes[0];
+    return route ? route.distance : Infinity;
+  }
+
+  closestBtn.addEventListener('click', async () => {
+    if (!startLatLng) {
+      alert('Set a start point first.');
+      return;
+    }
+    closestBtn.disabled = true;
+    try {
+      let best = {idx: -1, dist: Infinity};
+      for (let i = 0; i < bars.length; i++) {
+        const d = await osrmFootDistance(startLatLng, bars[i]);
+        if (d < best.dist) best = {idx: i, dist: d};
+      }
+      if (best.idx >= 0) {
+        routeToBar(best.idx);
+        const km = (best.dist/1000).toFixed(2);
+        alert(`Closest by walking distance: ${bars[best.idx].name} (~${km} km).`);
+      } else {
+        alert('Could not compute distances.');
+      }
+    } catch (e) {
+      alert('Error computing closest bar. Try again.');
+    } finally {
+      closestBtn.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
